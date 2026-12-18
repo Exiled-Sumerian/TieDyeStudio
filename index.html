@@ -2,6 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<script>
+/* Old address (GitHub Pages) → new home on Cloudflare. Does nothing anywhere else. */
+if (/(^|\.)github\.io$/.test(location.hostname)) location.replace('https://tiedyestudio.dyehardstudios.workers.dev/' + location.search + location.hash);
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
 <title>Tie Dye Studio</title>
 <script>
@@ -2231,6 +2235,38 @@ const TDS = (function() {
   const BASE_PATH = 'TieDyeStudio';
   const _cache = {};
 
+  // Web storage: IndexedDB (much more room than localStorage's ~5 MB, which journal drawings fill fast on iPhone)
+  const _idb = (function() {
+    let _p = null;
+    function db() {
+      if (_p) return _p;
+      _p = new Promise((res, rej) => {
+        if (!window.indexedDB) return rej(new Error('IndexedDB unavailable'));
+        const r = indexedDB.open('TieDyeStudio', 1);
+        r.onupgradeneeded = () => r.result.createObjectStore('files');
+        r.onsuccess = () => res(r.result);
+        r.onerror = () => rej(r.error);
+      });
+      return _p;
+    }
+    async function get(k) {
+      const d = await db();
+      return new Promise((res, rej) => { const q = d.transaction('files', 'readonly').objectStore('files').get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+    }
+    async function set(k, v) {
+      const d = await db();
+      return new Promise((res, rej) => { const tx = d.transaction('files', 'readwrite'); tx.objectStore('files').put(v, k); tx.oncomplete = () => res(true); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error); });
+    }
+    return { get, set };
+  })();
+
+  let _lastSaveWarn = 0;
+  function _saveFailed() {   // tell the user instead of failing silently (at most once a minute)
+    if (Date.now() - _lastSaveWarn < 60000) return;
+    _lastSaveWarn = Date.now();
+    if (typeof showToast === 'function') showToast("⚠️ Couldn't save — your device storage may be full");
+  }
+
   async function _readFile(filename) {
     if (_cache[filename] !== undefined) return _cache[filename];
     if (_isNative()) {
@@ -2244,9 +2280,13 @@ const TDS = (function() {
       } catch(e) { return null; }
     } else {
       try {
-        const key = 'tds_pst_' + filename;
-        const raw = localStorage.getItem(key);
-        if (raw) { const parsed = JSON.parse(raw); _cache[filename] = parsed; return parsed; }
+        const raw = await _idb.get(filename);
+        if (raw != null) { const parsed = JSON.parse(raw); _cache[filename] = parsed; return parsed; }
+      } catch(e) {}
+      // Not in IndexedDB yet: use the old localStorage copy and move it across (the old copy is kept as a safety net)
+      try {
+        const raw = localStorage.getItem('tds_pst_' + filename);
+        if (raw) { const parsed = JSON.parse(raw); _cache[filename] = parsed; _idb.set(filename, raw).catch(() => {}); return parsed; }
       } catch(e) {}
       return null;
     }
@@ -2261,9 +2301,11 @@ const TDS = (function() {
       try {
         await FS.writeFile({ path: BASE_PATH + '/' + filename, data: json, directory: DIR, encoding: 'utf8', recursive: true });
         return true;
-      } catch(e) { console.error('TDS storage write error:', e); return false; }
+      } catch(e) { console.error('TDS storage write error:', e); _saveFailed(); return false; }
     } else {
-      try { localStorage.setItem('tds_pst_' + filename, json); return true; } catch(e) { return false; }
+      try { await _idb.set(filename, json); return true; } catch(e) { console.warn('TDS IndexedDB write failed, trying localStorage:', e); }
+      try { localStorage.setItem('tds_pst_' + filename, json); return true; } catch(e) {}
+      console.error('TDS storage write failed:', filename); _saveFailed(); return false;
     }
   }
 
@@ -2306,7 +2348,10 @@ const TDS = (function() {
     else console.log('[TDS] No old data found to migrate (fresh install)');
   }
 
-  async function init() { await migrate(); console.log('[TDS] Persistent storage ready'); }
+  async function init() {
+    if (!_isNative() && navigator.storage && navigator.storage.persist) { navigator.storage.persist().catch(() => {}); }
+    await migrate(); console.log('[TDS] Persistent storage ready');
+  }
 
   return { init, loadCombos, saveCombos, loadFavourites, saveFavourites, loadJournal, saveJournal, loadSettings, saveSettings, setSetting, getSetting, migrate };
 })();
