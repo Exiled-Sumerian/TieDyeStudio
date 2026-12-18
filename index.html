@@ -2977,6 +2977,23 @@ function dharmaAddToCombo(hex) {
   showToast('Added to Saved Combinations!');
 }
 
+// ── Save an exported image on the web: phones get the share sheet ("Save Image" → Photos), computers get a download ──
+function tdsSaveImage(dataUrl, fileName, downloadedMsg) {
+  const download = () => { const a = document.createElement('a'); a.download = fileName; a.href = dataUrl; document.body.appendChild(a); a.click(); a.remove(); showToast(downloadedMsg); };
+  const ua = navigator.userAgent || '';
+  const isPhone = /iPhone|iPad|iPod|Android/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  if (!isPhone || !navigator.share || !navigator.canShare) return download();
+  let file;
+  try {   // built synchronously so the share still counts as part of the user's tap
+    const [head, b64] = dataUrl.split(','), mime = (head.match(/:(.*?);/) || [, 'image/png'])[1];
+    const bin = atob(b64), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    file = new File([bytes], fileName, { type: mime });
+  } catch(e) { return download(); }
+  if (!navigator.canShare({ files: [file] })) return download();
+  navigator.share({ files: [file] }).catch(err => { if (err && err.name !== 'AbortError') download(); });
+}
+
 function showToast(msg) {
   let t = document.getElementById('appToast');
   if(!t) {
@@ -4348,7 +4365,7 @@ async function exportPlan() {
   if (window.Capacitor && window.Capacitor.isNativePlatform()) {
     window.Capacitor.Plugins.Filesystem.writeFile({ path: 'TieDyeStudio/' + fileName, data: dataUrl.split(',')[1], directory: 'DOCUMENTS', recursive: true })
       .then(() => showToast('Dye plan saved! 🎨')).catch(() => showToast('Could not save the dye plan'));
-  } else { const a = document.createElement('a'); a.download = fileName; a.href = dataUrl; a.click(); showToast('Dye plan downloaded! 🎨'); }
+  } else { tdsSaveImage(dataUrl, fileName, 'Dye plan downloaded! 🎨'); }
   return c;
 }
 
@@ -5489,7 +5506,7 @@ async function exportPlan() {
   if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) {
     window.Capacitor.Plugins.Filesystem.writeFile({ path: 'TieDyeStudio/' + fileName, data: dataUrl.split(',')[1], directory: 'DOCUMENTS', recursive: true })
       .then(() => showToast('Dye plan saved! 🧦')).catch(() => showToast('Could not save the dye plan'));
-  } else { const a = document.createElement('a'); a.download = fileName; a.href = dataUrl; a.click(); showToast('Dye plan downloaded! 🧦'); }
+  } else { tdsSaveImage(dataUrl, fileName, 'Dye plan downloaded! 🧦'); }
   window.sk2LastPlan = dataUrl;
   return c;
 }
@@ -7345,7 +7362,7 @@ async function exportPlan() {
   if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) {
     window.Capacitor.Plugins.Filesystem.writeFile({ path: 'TieDyeStudio/' + fileName, data: dataUrl.split(',')[1], directory: 'DOCUMENTS', recursive: true })
       .then(() => showToast('Dye plan saved! 🎨')).catch(() => showToast('Could not save the dye plan'));
-  } else { const a = document.createElement('a'); a.download = fileName; a.href = dataUrl; a.click(); showToast('Dye plan downloaded! 🎨'); }
+  } else { tdsSaveImage(dataUrl, fileName, 'Dye plan downloaded! 🎨'); }
   window.fs2LastPlan = dataUrl;
   return c;
 }
@@ -8443,7 +8460,7 @@ async function exportPlan() {
   if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) {
     window.Capacitor.Plugins.Filesystem.writeFile({ path: 'TieDyeStudio/' + fileName, data: dataUrl.split(',')[1], directory: 'DOCUMENTS', recursive: true })
       .then(() => showToast('Dye plan saved! 🎨')).catch(() => showToast('Could not save the dye plan'));
-  } else { const a = document.createElement('a'); a.download = fileName; a.href = dataUrl; a.click(); showToast('Dye plan downloaded! 🎨'); }
+  } else { tdsSaveImage(dataUrl, fileName, 'Dye plan downloaded! 🎨'); }
   return c;
 }
 $('exportPlan').onclick = exportPlan;
