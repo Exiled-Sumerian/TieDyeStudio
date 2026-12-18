@@ -4,6 +4,44 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
 <title>Tie Dye Studio</title>
+<script>
+/* ── Web analytics (Umami) — web version only, never inside the Android app ── */
+(function(){
+  var native = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+  var local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) || location.protocol === 'file:';
+  window.TDS_IS_WEB = !native;
+  window.TDS_TRACKING = !native && !local;
+  var q = [];
+  function device(){
+    var ua = navigator.userAgent || '';
+    if (/iPhone|iPod/.test(ua)) return 'iphone';
+    if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'ipad';
+    if (/Android/.test(ua)) return 'android';
+    return 'desktop';
+  }
+  function installed(){
+    return navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+  }
+  window.tdsTrack = function(name, data){
+    if (!window.TDS_TRACKING) return;
+    var d = Object.assign({ device: device(), installed: installed() ? 'yes' : 'no' }, data || {});
+    try { if (window.umami && umami.track) umami.track(name, d); else q.push([name, d]); } catch(e) {}
+  };
+  if (!window.TDS_TRACKING) return;
+  var s = document.createElement('script');
+  s.defer = true; s.src = 'https://cloud.umami.is/script.js';
+  s.setAttribute('data-website-id', '991bcc3b-ac2c-449a-a219-8687986ff1ac');
+  s.onload = function(){ try { q.forEach(function(e){ umami.track(e[0], e[1]); }); q = []; } catch(e) {} };
+  document.head.appendChild(s);
+  // "installed": first launch from the Home Screen, once per device
+  try {
+    if (installed() && !localStorage.getItem('tds_installed_tracked')) {
+      localStorage.setItem('tds_installed_tracked', '1');
+      window.tdsTrack('installed');
+    }
+  } catch(e) {}
+})();
+</script>
 <link href="https://fonts.googleapis.com/css2?family=Righteous&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
 <style>
 :root {
@@ -2142,6 +2180,12 @@ input[type=range]{flex:1;accent-color:var(--accent2);}
       </a>
     </div>
 
+    <!-- Analytics note (web version only) -->
+    <div id="webAnalyticsNote" style="display:none;text-align:center;padding:8px 16px 0;">
+      <p style="color:var(--muted);font-size:.68rem;line-height:1.5;">📊 This web version counts anonymous visits (device type and country) to help decide which platforms to support. No accounts, no cookies, no personal data.</p>
+    </div>
+    <script>if (window.TDS_IS_WEB) document.getElementById('webAnalyticsNote').style.display = '';</script>
+
     <!-- Version -->
     <div style="text-align:center;padding:8px 0 4px;">
       <p style="color:rgba(255,255,255,.15);font-size:.68rem;">Tie Dye Studio · Made with 🌈 · v1.9</p>
@@ -2548,6 +2592,7 @@ async function loadProPrice() {
 //    reason = a key from PRO_REASONS (or any text); onUnlock runs once they've bought or restored
 function openProSheet(reason, onUnlock) {
   if (appUnlocked) { if (onUnlock) onUnlock(); return; }
+  if (window.tdsTrack) tdsTrack('pro-interest', { from: reason || 'unknown' });
   _proPending = onUnlock || null;
   const el = document.getElementById('proSheet'); if (!el) return;
   document.getElementById('psReason').textContent = PRO_REASONS[reason] || (reason && reason !== 'about' ? reason : 'Unlock everything, once');
