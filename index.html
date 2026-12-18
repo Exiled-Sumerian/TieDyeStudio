@@ -1873,6 +1873,8 @@ input[type=range]{flex:1;accent-color:var(--accent2);}
         <h2 style="margin-bottom:0;">⏱️ Timers</h2>
         <button class="btn" onclick="tmOpenNew()" style="margin:0;padding:8px 14px;font-size:.78rem;">＋ New Timer</button>
       </div>
+      <div id="tmWebNote" style="display:none;font-size:.72rem;color:var(--muted);line-height:1.45;background:rgba(249,199,79,.07);border:1px solid rgba(249,199,79,.2);border-radius:10px;padding:8px 11px;margin-bottom:14px;">📱 Keep the app open for the alarm. It can't sound while your phone is locked or the app is closed, and the silent switch mutes it.</div>
+      <script>if (window.TDS_IS_WEB) document.getElementById('tmWebNote').style.display = '';</script>
 
       <!-- Preset cards -->
       <div style="margin-bottom:14px;">
@@ -8612,10 +8614,24 @@ let tmHistory  = [];   // [{ name, totalSecs, finishedAt }]
 let tmIntervalID = null;
 let tmEditingId = null;
 
-// Sound
+// Sound — one shared audio context, switched on by a tap (iPhone only allows sound that starts from a tap)
+let tmAC = null;
+function tmUnlockAudio() {
+  try {
+    if (!tmAC) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return; tmAC = new AC(); }
+    if (tmAC.state !== 'running') tmAC.resume().catch(() => {});
+    // a silent blip finishes the unlock on older iOS
+    const b = tmAC.createBuffer(1, 1, 22050), src = tmAC.createBufferSource();
+    src.buffer = b; src.connect(tmAC.destination); src.start(0);
+  } catch(e) {}
+}
+// iPhone suspends audio when the app goes to the background: the next tap anywhere switches it back on
+document.addEventListener('touchend', () => { if (tmAC && tmAC.state !== 'running' && Object.keys(tmTimers).length) tmAC.resume().catch(() => {}); }, { passive: true });
 function tmPlayChime() {
   try {
-    const ac = new (window.AudioContext || window.webkitAudioContext)();
+    if (!tmAC) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return; tmAC = new AC(); }
+    const ac = tmAC;
+    if (ac.state !== 'running') ac.resume().catch(() => {});
     const now = ac.currentTime;
     // Two-note ascending chime (E5 → A5) with gentle sine waves
     const notes = [
@@ -8648,8 +8664,6 @@ function tmPlayChime() {
     g2.connect(ac.destination);
     osc2.start(now);
     osc2.stop(now + 0.5);
-    // Clean up context after playback
-    setTimeout(() => ac.close(), 2000);
   } catch(e) { /* AudioContext not available — silent fallback */ }
 }
 
@@ -8675,22 +8689,43 @@ function tmProgressColor(pct) {
 }
 function tmUniqueId() { return 'tm_' + Date.now() + '_' + Math.random().toString(36).slice(2,6); }
 
-/* ── tick ── */
+/* ── tick: worked out from the real clock, so a locked screen or background app can't make it fall behind ── */
+function tmSecsLeft(t) { return Math.max(0, Math.ceil((t.endsAt - Date.now()) / 1000)); }
 function tmTick() {
-  let anyRunning = false;
+  let anyRunning = false, changed = false;
   Object.values(tmTimers).forEach(t => {
     if (!t.running) return;
+    if (!t.endsAt) t.endsAt = Date.now() + t.remaining * 1000;
     anyRunning = true;
-    t.remaining = Math.max(0, t.remaining - 1);
+    t.remaining = tmSecsLeft(t);
     if (t.remaining === 0) {
-      t.running = false;
+      t.running = false; t.endsAt = null; changed = true;
       tmOnComplete(t);
     }
     tmUpdateCard(t);
   });
   if (!anyRunning) { clearInterval(tmIntervalID); tmIntervalID = null; }
+  if (changed) tmSave();
   tmRefreshUI();
 }
+/* ── save running timers so they survive the app being reloaded ── */
+function tmSave() {
+  try {
+    const list = Object.values(tmTimers).map(t => ({ id: t.id, name: t.name, totalSecs: t.totalSecs, remaining: t.remaining, running: t.running, endsAt: t.endsAt || null, notes: t.notes || '', started: t.started }));
+    if (typeof TDS !== 'undefined') TDS.setSetting('timers', list);
+  } catch(e) {}
+}
+async function tmRestore() {
+  try {
+    const list = await TDS.getSetting('timers', []);
+    if (!Array.isArray(list) || !list.length) return;
+    list.forEach(t => { if (!tmTimers[t.id]) tmTimers[t.id] = t; });
+    tmTick();   // catches up, and completes any that finished while the app was closed
+    if (Object.values(tmTimers).some(t => t.running)) tmEnsureTicking();
+  } catch(e) { console.warn('[Timer] restore failed:', e); }
+}
+// coming back to the app: catch up straight away
+document.addEventListener('visibilitychange', () => { if (!document.hidden && Object.values(tmTimers).some(t => t.running)) { tmTick(); tmEnsureTicking(); } });
 function tmEnsureTicking() {
   if (!tmIntervalID) tmIntervalID = setInterval(tmTick, 1000);
 }
@@ -8741,8 +8776,10 @@ function tmShowBanner(msg) {
 /* ── start / control ── */
 function tmStartPreset(name, secs) {
   const id = tmUniqueId();
-  tmTimers[id] = { id, name, totalSecs: secs, remaining: secs, running: true, notes: '', started: Date.now() };
+  tmUnlockAudio();
+  tmTimers[id] = { id, name, totalSecs: secs, remaining: secs, running: true, endsAt: Date.now() + secs * 1000, notes: '', started: Date.now() };
   tmEnsureTicking();
+  tmSave();
   tmRefreshUI();
 }
 function tmStartFromModal() {
@@ -8754,16 +8791,20 @@ function tmStartFromModal() {
   const total = hrs * 3600 + mins * 60 + secs;
   if (total <= 0) { alert('Please set a duration greater than 0.'); return; }
   const id = tmUniqueId();
-  tmTimers[id] = { id, name, totalSecs: total, remaining: total, running: true, notes, started: Date.now() };
+  tmUnlockAudio();
+  tmTimers[id] = { id, name, totalSecs: total, remaining: total, running: true, endsAt: Date.now() + total * 1000, notes, started: Date.now() };
   tmEnsureTicking();
+  tmSave();
 }
-function tmPause(id) { if (tmTimers[id]) { tmTimers[id].running = false; tmUpdateCard(tmTimers[id]); tmRefreshUI(); } }
-function tmResume(id) { if (tmTimers[id]) { tmTimers[id].running = true; tmEnsureTicking(); tmUpdateCard(tmTimers[id]); tmRefreshUI(); } }
-function tmStop(id) { if (tmTimers[id]) { delete tmTimers[id]; tmRefreshUI(); } }
+function tmPause(id) { const t = tmTimers[id]; if (t) { if (t.endsAt) t.remaining = tmSecsLeft(t); t.running = false; t.endsAt = null; tmSave(); tmUpdateCard(t); tmRefreshUI(); } }
+function tmResume(id) { const t = tmTimers[id]; if (t) { tmUnlockAudio(); t.running = true; t.endsAt = Date.now() + t.remaining * 1000; tmEnsureTicking(); tmSave(); tmUpdateCard(t); tmRefreshUI(); } }
+function tmStop(id) { if (tmTimers[id]) { delete tmTimers[id]; tmSave(); tmRefreshUI(); } }
 function tmReset(id) {
   if (tmTimers[id]) {
     tmTimers[id].remaining = tmTimers[id].totalSecs;
     tmTimers[id].running = false;
+    tmTimers[id].endsAt = null;
+    tmSave();
     tmUpdateCard(tmTimers[id]);
     tmRefreshUI();
   }
@@ -8883,6 +8924,7 @@ document.getElementById('tmModal').addEventListener('click', function(e) {
   const origShowTab = showTab;
   // monkey-patch not needed; just initialise on load
   tmRefreshUI();
+  tmRestore();
 })();
 
 
