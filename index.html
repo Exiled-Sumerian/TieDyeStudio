@@ -6,7 +6,7 @@
 /* Old address (GitHub Pages) → new home on Cloudflare. Does nothing anywhere else. */
 if (/(^|\.)github\.io$/.test(location.hostname)) location.replace('https://tiedyestudio.dyehardstudios.workers.dev/' + location.search + location.hash);
 </script>
-<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no">
 <title>Tie Dye Studio</title>
 <!-- Installable web app (Home Screen icon, full-screen, offline) -->
 <link rel="manifest" href="manifest.json">
@@ -62,6 +62,7 @@ if (/(^|\.)github\.io$/.test(location.hostname)) location.replace('https://tiedy
   --accent3:#48cae4; --accent4:#f9c74f; --text:#f0eaff; --muted:#8884a8;
 }
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;font-family:'Nunito',sans-serif;}
+html{touch-action:manipulation;}   /* no double-tap zoom on the page; the simulators handle their own gestures */
 body{
   background:var(--bg);color:var(--text);font-family:'Nunito',sans-serif;
   min-height:100vh;padding-bottom:70px;
@@ -2125,7 +2126,8 @@ input[type=range]{flex:1;accent-color:var(--accent2);}
       <p id="proCardBlurb" style="color:var(--muted);font-size:.82rem;line-height:1.65;margin-bottom:12px;">One-time unlock. No subscription, no ads, and the sims you already use stay free.</p>
       <ul id="proCardPerks" class="pro-perks" style="margin:0 auto 16px;max-width:300px;"></ul>
       <button onclick="openProSheet('about')" class="pro-buy pro-buy-btn">✨ Unlock Pro</button>
-      <p style="color:var(--muted);font-size:.68rem;margin-top:10px;">One-time · via Google Play · Bought the Secret Gallery? You already have Pro 🐱</p>
+      <p id="proCardSmall" style="color:var(--muted);font-size:.68rem;margin-top:10px;">One-time · via Google Play · Bought the Secret Gallery? You already have Pro 🐱</p>
+      <a class="pro-play-link" href="https://play.google.com/store/apps/details?id=com.dyehardstudios.tiedyestudio" target="_blank" rel="noopener" style="display:none;margin-top:10px;font-size:.74rem;color:var(--accent3);font-weight:700;text-decoration:none;">On Android? Get Pro now in the Play Store app →</a>
       <button id="proCardRestore" onclick="proRestore()" style="background:none;border:none;color:var(--muted);font-size:.72rem;font-family:'Nunito',sans-serif;cursor:pointer;margin-top:6px;text-decoration:underline;padding:4px;">Restore purchase</button>
       <!-- Unlocked gallery (hidden until paid) -->
       <div id="aboutGallery" style="display:none;margin-top:20px;text-align:left;">
@@ -2613,7 +2615,8 @@ function applyPro(toast) {
 
 // Keep the About card and the Go Pro sheet in step with Pro state + price
 function syncProUI() {
-  const buyLabel = proPriceText ? `✨ Unlock Pro · ${proPriceText}` : '✨ Unlock Pro';
+  const web = !!window.TDS_IS_WEB;
+  const buyLabel = web ? '✨ Pro coming soon' : (proPriceText ? `✨ Unlock Pro · ${proPriceText}` : '✨ Unlock Pro');
   document.querySelectorAll('.pro-buy').forEach(b => {
     if (appUnlocked) { b.textContent = '✨ Pro unlocked ✓'; b.disabled = true; b.style.opacity = '0.6'; }
     else if (_proBusy) { b.disabled = true; b.style.opacity = '0.7'; }
@@ -2628,7 +2631,11 @@ function syncProUI() {
   if (blurb) blurb.textContent = appUnlocked
     ? 'Thank you for supporting Tie Dye Studio! Everything is unlocked. 🐱🌈'
     : 'One-time unlock. No subscription, no ads, and the sims you already use stay free.';
-  const restore = document.getElementById('proCardRestore'); if (restore) restore.style.display = appUnlocked ? 'none' : '';
+  const restore = document.getElementById('proCardRestore'); if (restore) restore.style.display = (appUnlocked || web) ? 'none' : '';
+  const psRestore = document.getElementById('psRestore'); if (psRestore) psRestore.style.display = web ? 'none' : '';
+  const small = document.getElementById('proCardSmall'); if (small && web) small.textContent = 'One-time unlock · coming soon to the web version';
+  const androidWeb = web && /Android/.test(navigator.userAgent || '');
+  document.querySelectorAll('.pro-play-link').forEach(a => { a.style.display = (androidWeb && !appUnlocked) ? 'block' : 'none'; });
 }
 function _proSetBusy(msg) { _proBusy = true; document.querySelectorAll('.pro-buy').forEach(b => { b.textContent = msg; }); syncProUI(); }
 function _proClearBusy() { _proBusy = false; syncProUI(); }
@@ -2666,7 +2673,7 @@ function _proUnlocked(toast) {
 
 async function proBuy() {
   if (appUnlocked) { _proUnlocked(); return; }
-  if (!_isNative()) { showToast('Pro is available in the Android app via Google Play 🐱'); return; }
+  if (!_isNative()) { showToast('Pro is coming to the web version soon. Thanks for your interest! 🐱'); return; }
   const IAP = _getIAP();
   if (!IAP) { showToast('Billing not available — please restart the app'); return; }
   try {
@@ -3008,7 +3015,7 @@ function showToast(msg) {
   if(!t) {
     t = document.createElement('div');
     t.id = 'appToast';
-    t.style.cssText = 'position:fixed;bottom:80px;left:50%;transform:translateX(-50%);background:linear-gradient(135deg,#c77dff,#ff6b9d);color:#fff;padding:9px 20px;border-radius:20px;font-family:Nunito,sans-serif;font-weight:700;font-size:.82rem;z-index:999;pointer-events:none;opacity:0;transition:opacity .25s;white-space:nowrap;';
+    t.style.cssText = 'position:fixed;bottom:80px;left:50%;transform:translateX(-50%);background:linear-gradient(135deg,#c77dff,#ff6b9d);color:#fff;padding:9px 20px;border-radius:20px;font-family:Nunito,sans-serif;font-weight:700;font-size:.82rem;z-index:999;pointer-events:none;opacity:0;transition:opacity .25s;width:max-content;max-width:calc(100vw - 32px);text-align:center;line-height:1.4;';
     document.body.appendChild(t);
   }
   t.textContent = msg;
@@ -10054,12 +10061,25 @@ function djMountDrawV2(host, note) {
     <ul class="pro-perks" id="psPerks"></ul>
     <button class="pro-buy pro-buy-btn" id="psBuy" onclick="proBuy()">✨ Unlock Pro</button>
     <div class="ps-small">One-time purchase · no subscription · no ads</div>
+    <a class="pro-play-link" href="https://play.google.com/store/apps/details?id=com.dyehardstudios.tiedyestudio" target="_blank" rel="noopener" style="display:none;margin-top:10px;font-size:.74rem;color:var(--accent3);font-weight:700;text-decoration:none;">On Android? Get Pro now in the Play Store app →</a>
     <div class="ps-links">
-      <button class="ps-link" onclick="proRestore()">Restore purchase</button>
+      <button class="ps-link" id="psRestore" onclick="proRestore()">Restore purchase</button>
       <button class="ps-link" onclick="closeProSheet()">Maybe later</button>
     </div>
   </div>
 </div>
+<!-- ── Graphics reset recovery: phones can drop WebGL when the app has been in the background ── -->
+<div id="glLostCard" onclick="location.reload()" style="display:none;position:fixed;inset:0;z-index:9500;background:rgba(15,15,26,.88);align-items:center;justify-content:center;padding:24px;">
+  <div style="background:#1c1c32;border:1px solid rgba(199,125,255,.35);border-radius:18px;padding:22px 20px;text-align:center;max-width:320px;color:var(--text);">
+    <div style="font-size:2rem;margin-bottom:8px;">🔄</div>
+    <div style="font-size:.92rem;line-height:1.5;">Your phone reset the graphics.<br><b style="color:var(--accent2);">Tap to reload.</b></div>
+  </div>
+</div>
+<script>
+document.addEventListener('webglcontextlost', function(e){ e.preventDefault(); var c = document.getElementById('glLostCard'); if (c) c.style.display = 'flex'; }, true);
+// iPhone Safari: stop pinch-zooming the whole page (pinch/rotate inside the simulators still works)
+document.addEventListener('gesturestart', function(e){ e.preventDefault(); }, { passive: false });
+</script>
 <!-- ── Web app: offline support + iPhone "Add to Home Screen" hint (web version only) ── -->
 <div id="a2hsHint" style="display:none;position:fixed;left:12px;right:12px;bottom:calc(74px + env(safe-area-inset-bottom,0px));z-index:9000;background:#1c1c32;border:1px solid rgba(199,125,255,.35);border-radius:16px;padding:12px 40px 12px 14px;box-shadow:0 8px 28px rgba(0,0,0,.45);color:var(--text);font-size:.8rem;line-height:1.45;">
   <div style="font-family:'Righteous',cursive;font-size:.92rem;color:var(--accent2);margin-bottom:3px;">📲 Install Tie Dye Studio</div>
