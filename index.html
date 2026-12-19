@@ -2418,6 +2418,7 @@ input[type=range]{flex:1;accent-color:var(--accent2);}
       <button onclick="openProSheet('about')" class="pro-buy pro-buy-btn">✨ Unlock Pro</button>
       <p id="proCardSmall" style="color:var(--muted);font-size:.68rem;margin-top:10px;">One-time · via Google Play · Bought the Secret Gallery? You already have Pro 🐱</p>
       <a class="pro-play-link" href="https://play.google.com/store/apps/details?id=com.dyehardstudios.tiedyestudio" target="_blank" rel="noopener" style="display:none;margin-top:10px;font-size:.74rem;color:var(--accent3);font-weight:700;text-decoration:none;">On Android? Get Pro now in the Play Store app →</a>
+      <button class="pro-key-link" onclick="openKeyBox()" style="display:none;margin:10px auto 0;background:none;border:none;color:var(--accent2);font-size:.76rem;font-weight:800;font-family:'Nunito',sans-serif;cursor:pointer;text-decoration:underline;padding:4px;">Already bought it? Enter your key</button>
       <button id="proCardRestore" onclick="proRestore()" style="background:none;border:none;color:var(--muted);font-size:.72rem;font-family:'Nunito',sans-serif;cursor:pointer;margin-top:6px;text-decoration:underline;padding:4px;">Restore purchase</button>
       <!-- Unlocked gallery (hidden until paid) -->
       <div id="aboutGallery" style="display:none;margin-top:20px;text-align:left;">
@@ -2491,7 +2492,7 @@ input[type=range]{flex:1;accent-color:var(--accent2);}
           Pro status and running timers are deliberately left out. Restore replaces, it doesn't combine. ── */
     (function(){
       const APP = 'Tie Dye Studio', FORMAT = 1;
-      const KEEP_LOCAL = ['pro', 'gallery_unlocked', '_migrated', 'timers'];   // never taken from (or put into) a backup
+      const KEEP_LOCAL = ['pro', 'pro_key', 'gallery_unlocked', '_migrated', 'timers'];   // never taken from (or put into) a backup
       const native = () => !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
       const fmtDate = d => new Date(d).toLocaleDateString('en-NZ', { day: 'numeric', month: 'short', year: 'numeric' });
       let _pending = null;   // a built backup waiting for a second tap (iPhone can need one)
@@ -3063,7 +3064,7 @@ function applyPro(toast) {
 // Keep the About card and the Go Pro sheet in step with Pro state + price
 function syncProUI() {
   const web = !!window.TDS_IS_WEB;
-  const buyLabel = web ? '✨ Pro coming soon' : (proPriceText ? `✨ Unlock Pro · ${proPriceText}` : '✨ Unlock Pro');
+  const buyLabel = web ? '✨ Unlock Pro · US$6.99' : (proPriceText ? `✨ Unlock Pro · ${proPriceText}` : '✨ Unlock Pro');
   document.querySelectorAll('.pro-buy').forEach(b => {
     if (appUnlocked) { b.textContent = '✨ Pro unlocked ✓'; b.disabled = true; b.style.opacity = '0.6'; }
     else if (_proBusy) { b.disabled = true; b.style.opacity = '0.7'; }
@@ -3080,7 +3081,8 @@ function syncProUI() {
     : 'One-time unlock. No subscription, and the sims you already use stay free.';
   const restore = document.getElementById('proCardRestore'); if (restore) restore.style.display = (appUnlocked || web) ? 'none' : '';
   const psRestore = document.getElementById('psRestore'); if (psRestore) psRestore.style.display = web ? 'none' : '';
-  const small = document.getElementById('proCardSmall'); if (small && web) small.textContent = 'One-time unlock · coming soon to the web version';
+  const small = document.getElementById('proCardSmall'); if (small && web) small.textContent = 'One-time · secure checkout by Gumroad';
+  document.querySelectorAll('.pro-key-link').forEach(b => { b.style.display = (web && !appUnlocked) ? 'block' : 'none'; });
   const androidWeb = web && /Android/.test(navigator.userAgent || '');
   document.querySelectorAll('.pro-play-link').forEach(a => { a.style.display = (androidWeb && !appUnlocked) ? 'block' : 'none'; });
 }
@@ -3120,7 +3122,7 @@ function _proUnlocked(toast) {
 
 async function proBuy() {
   if (appUnlocked) { _proUnlocked(); return; }
-  if (!_isNative()) { showToast('Pro is coming to the web version soon. Thanks for your interest! 🐱'); return; }
+  if (!_isNative()) { window.open(GR_CHECKOUT, '_blank', 'noopener'); openKeyBox(); return; }
   const IAP = _getIAP();
   if (!IAP) { showToast('Billing not available — please restart the app'); return; }
   try {
@@ -3163,6 +3165,93 @@ async function proRestore() {
   if (await proCheckOwned(false)) _proUnlocked('Purchase restored! Welcome back 🐱🌈');
   else showToast('No previous purchase found on this Google account');
 }
+// ── Web Pro: Gumroad licence keys. The app asks Gumroad directly (no server of our own). ──
+const GR_PRODUCT_ID = 'I2xlTkQgDhOK8hovO0X5HQ==';
+const GR_CHECKOUT = 'https://gumroad.com/l/jgnue?wanted=true';
+const GR_MAX_DEVICES = 5, GR_RECHECK_MS = 30 * 864e5;
+async function _grVerify(key, increment) {
+  const body = new URLSearchParams({ product_id: GR_PRODUCT_ID, license_key: key, increment_uses_count: increment ? 'true' : 'false' });
+  const r = await fetch('https://api.gumroad.com/v2/licenses/verify', { method: 'POST', body });
+  let j = null; try { j = await r.json(); } catch(e) {}
+  return j || { success: false };
+}
+const _grRefunded = j => !!(j && j.purchase && (j.purchase.refunded || j.purchase.chargebacked || j.purchase.disputed));
+function _grSaveKey(key) {
+  const rec = { key, checked: Date.now() };
+  try { localStorage.setItem('tds_pro_key', JSON.stringify(rec)); } catch(e) {}
+  try { TDS.setSetting('pro_key', rec); } catch(e) {}
+}
+async function _grLoadKey() {
+  try { const l = JSON.parse(localStorage.getItem('tds_pro_key') || 'null'); if (l && l.key) return l; } catch(e) {}
+  try { const t = await TDS.getSetting('pro_key', null); if (t && t.key) return t; } catch(e) {}
+  return null;
+}
+function _grRevoke() {
+  appUnlocked = false;
+  try { localStorage.removeItem('tds_pro'); localStorage.removeItem('tds_pro_key'); } catch(e) {}
+  try { TDS.setSetting('pro', false); TDS.setSetting('pro_key', null); } catch(e) {}
+  syncProUI();
+  showToast('Your Pro key was refunded, so Pro has been switched off.');
+}
+// quiet re-check, at most every 30 days, only when online. Pro is only switched off for a refund or chargeback.
+async function grRecheck() {
+  if (_isNative() || !navigator.onLine) return;
+  const rec = await _grLoadKey(); if (!rec || Date.now() - (rec.checked || 0) < GR_RECHECK_MS) return;
+  try {
+    const j = await _grVerify(rec.key, false);
+    if (_grRefunded(j)) return _grRevoke();
+    if (j.success) _grSaveKey(rec.key);
+  } catch(e) { /* offline or Gumroad unreachable: keep Pro, try again next time */ }
+}
+
+function openKeyBox() {
+  if (appUnlocked) { showToast('Pro is already unlocked! 🐱'); return; }
+  const keep = _proPending; closeProSheet(); _proPending = keep;   // still run what they were opening, once unlocked
+  if (document.getElementById('keyBox')) return;
+  const ov = document.createElement('div'); ov.id = 'keyBox';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:9600;background:rgba(15,15,26,.86);display:flex;align-items:center;justify-content:center;padding:24px;';
+  ov.innerHTML = '<div style="background:#1c1c32;border:1px solid rgba(199,125,255,.35);border-radius:18px;padding:20px;width:100%;max-width:360px;color:var(--text);">'
+    + '<div style="font-family:Righteous,cursive;font-size:1.05rem;color:var(--accent2);margin-bottom:12px;">Enter your Pro key</div>'
+    + '<input id="kbInput" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXXXXX-XXXXXXXX-XXXXXXXX-XXXXXXXX" '
+    + 'style="width:100%;padding:12px;border-radius:10px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.05);color:var(--text);font-size:16px;font-family:monospace;letter-spacing:.02em;">'
+    + '<div style="font-size:.74rem;color:var(--muted);margin:8px 0 4px;">You\'ll find it on your Gumroad receipt email.</div>'
+    + '<div id="kbMsg" style="font-size:.8rem;line-height:1.45;min-height:1.2em;margin:8px 0 14px;color:#f9c74f;"></div>'
+    + '<div style="display:flex;gap:8px;"><button class="btn" id="kbCancel" style="flex:1;margin:0;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);color:var(--text);">Cancel</button>'
+    + '<button class="btn" id="kbGo" style="flex:1;margin:0;">Activate</button></div></div>';
+  document.body.appendChild(ov);
+  const close = () => { ov.remove(); _proPending = null; };
+  ov.addEventListener('click', e => { if (e.target === ov) close(); });
+  ov.querySelector('#kbCancel').onclick = close;
+  ov.querySelector('#kbGo').onclick = () => grActivate();
+  ov.querySelector('#kbInput').addEventListener('keydown', e => { if (e.key === 'Enter') grActivate(); });
+}
+async function grActivate() {
+  const input = document.getElementById('kbInput'), msg = document.getElementById('kbMsg'), go = document.getElementById('kbGo');
+  if (!input) return;
+  const key = input.value.replace(/\s+/g, '').toUpperCase();
+  const say = t => { msg.textContent = t; };
+  if (!key) { say("That key wasn't recognised. Check it's copied exactly."); return; }
+  if (!navigator.onLine) { say("You're offline. Connect to the internet to activate your key."); return; }
+  go.disabled = true; say('Checking your key…'); msg.style.color = 'var(--muted)';
+  try {
+    const first = await _grVerify(key, false);   // look first, so a key that's full or refunded isn't counted again
+    msg.style.color = '#f9c74f';
+    if (!first.success) { say("That key wasn't recognised. Check it's copied exactly."); return; }
+    if (_grRefunded(first)) { say("This key has been refunded, so it can't unlock Pro."); return; }
+    if ((first.uses || 0) >= GR_MAX_DEVICES) { say('This key is already in use on 5 devices. Email dyehardstudios@gmail.com and I\'ll sort it out.'); return; }
+    const j = await _grVerify(key, true);       // counts this device
+    if (!j.success) { say("That key wasn't recognised. Check it's copied exactly."); return; }
+    _grSaveKey(key);
+    const box = document.getElementById('keyBox'); if (box) box.remove();
+    if (window.tdsTrack) tdsTrack('pro-activated');
+    _proUnlocked('Thank you so much! Pro unlocked 🐱🌈');
+  } catch(e) {
+    msg.style.color = '#f9c74f';
+    say(navigator.onLine ? "Couldn't check your key right now. Please try again." : "You're offline. Connect to the internet to activate your key.");
+  } finally { if (go) go.disabled = false; }
+}
+window.addEventListener('load', () => setTimeout(grRecheck, 3000));
+
 async function silentPurchaseCheck() { if (!appUnlocked && await proCheckOwned(true)) applyPro('Welcome back! Pro unlocked 🐱🌈'); }
 
 // ── At startup: check purchases straight away (not just when About opens), fetch the price,
@@ -10573,6 +10662,7 @@ function djMountDrawV2(host, note) {
     <button class="pro-buy pro-buy-btn" id="psBuy" onclick="proBuy()">✨ Unlock Pro</button>
     <div class="ps-small">One-time purchase · no subscription</div>
     <a class="pro-play-link" href="https://play.google.com/store/apps/details?id=com.dyehardstudios.tiedyestudio" target="_blank" rel="noopener" style="display:none;margin-top:10px;font-size:.74rem;color:var(--accent3);font-weight:700;text-decoration:none;">On Android? Get Pro now in the Play Store app →</a>
+    <button class="pro-key-link" onclick="openKeyBox()" style="display:none;margin:10px auto 0;background:none;border:none;color:var(--accent2);font-size:.76rem;font-weight:800;font-family:'Nunito',sans-serif;cursor:pointer;text-decoration:underline;padding:4px;">Already bought it? Enter your key</button>
     <div class="ps-links">
       <button class="ps-link" id="psRestore" onclick="proRestore()">Restore purchase</button>
       <button class="ps-link" onclick="closeProSheet()">Maybe later</button>
