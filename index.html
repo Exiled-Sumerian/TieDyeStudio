@@ -2474,6 +2474,139 @@ input[type=range]{flex:1;accent-color:var(--accent2);}
       </div>
     </div>
 
+    <!-- Backup -->
+    <div class="card" id="backupCard">
+      <h2>💾 Backup your work</h2>
+      <p style="color:var(--muted);font-size:.82rem;line-height:1.6;margin-bottom:12px;">Save your journal, combos, favourites and mixes to a file. Keep it somewhere safe, like Google Drive or iCloud, and load it on any device.</p>
+      <div style="display:flex;gap:8px;">
+        <button class="btn" id="bkSaveBtn" onclick="tdsBackupSave()" style="flex:1;margin:0;padding:10px 8px;font-size:.8rem;">⬇️ Save backup</button>
+        <button class="btn" onclick="tdsBackupPick()" style="flex:1;margin:0;padding:10px 8px;font-size:.8rem;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);color:var(--text);">⬆️ Load backup</button>
+      </div>
+      <p id="bkLast" style="color:var(--muted);font-size:.7rem;margin-top:10px;">Last backup: never</p>
+      <p id="bkNudge" style="display:none;color:#f9c74f;font-size:.74rem;line-height:1.45;margin-top:6px;">⚠️ It's been a while. Save a backup to keep your work safe.</p>
+      <input type="file" id="bkFile" style="display:none" onchange="tdsBackupFileChosen(this)">
+    </div>
+    <script>
+    /* ── Backup & restore: one JSON file with the journal (+ its images), combos, favourites, mixer and settings.
+          Pro status and running timers are deliberately left out. Restore replaces, it doesn't combine. ── */
+    (function(){
+      const APP = 'Tie Dye Studio', FORMAT = 1;
+      const KEEP_LOCAL = ['pro', 'gallery_unlocked', '_migrated', 'timers'];   // never taken from (or put into) a backup
+      const native = () => !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+      const fmtDate = d => new Date(d).toLocaleDateString('en-NZ', { day: 'numeric', month: 'short', year: 'numeric' });
+      let _pending = null;   // a built backup waiting for a second tap (iPhone can need one)
+
+      async function build() {
+        const journal = await TDS.loadJournal();
+        const images = {};
+        for (const n of (journal.notes || [])) {
+          if (n && n.imgKey && !images[n.imgKey]) { const d = await TDS.loadImage(n.imgKey); if (d) images[n.imgKey] = d; }
+        }
+        const settings = Object.assign({}, await TDS.loadSettings());
+        KEEP_LOCAL.forEach(k => delete settings[k]);
+        return { app: APP, format: FORMAT, created: new Date().toISOString(),
+          data: { journal, combos: await TDS.loadCombos(), favourites: await TDS.loadFavourites(), mixer: await TDS.loadMixer(), settings }, images };
+      }
+      function fileName() { const d = new Date(), z = n => String(n).padStart(2, '0'); return 'tie-dye-studio-backup-' + d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()) + '.json'; }
+      function markSaved() { try { localStorage.setItem('tds_last_backup', new Date().toISOString()); } catch(e) {} refresh(); showToast('Backup saved! 💾'); }
+      function resetBtn() { const b = document.getElementById('bkSaveBtn'); if (b) b.textContent = '⬇️ Save backup'; _pending = null; }
+
+      function download(json, name) {
+        const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+        const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        markSaved();
+      }
+      function isPhone() { const ua = navigator.userAgent || ''; return /iPhone|iPad|iPod|Android/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1); }
+      function shareOrDownload(json, name) {
+        if (!isPhone() || !navigator.share || !navigator.canShare) return download(json, name);
+        const file = new File([json], name, { type: 'application/json' });
+        if (!navigator.canShare({ files: [file] })) return download(json, name);
+        navigator.share({ files: [file] }).then(() => { resetBtn(); markSaved(); }).catch(err => {
+          if (err && err.name === 'AbortError') { resetBtn(); return; }
+          if (err && err.name === 'NotAllowedError') {   // building took too long for the tap to count: ask for one more tap
+            _pending = { json, name }; const b = document.getElementById('bkSaveBtn'); if (b) b.textContent = '💾 Tap again to save'; return;
+          }
+          resetBtn(); download(json, name);
+        });
+      }
+
+      window.tdsBackupSave = async function() {
+        if (_pending) { const p = _pending; _pending = null; return shareOrDownload(p.json, p.name); }
+        try {
+          const json = JSON.stringify(await build()), name = fileName();
+          if (native()) {
+            await window.Capacitor.Plugins.Filesystem.writeFile({ path: 'TieDyeStudio/' + name, data: json, directory: 'DOCUMENTS', encoding: 'utf8', recursive: true });
+            try { localStorage.setItem('tds_last_backup', new Date().toISOString()); } catch(e) {}
+            refresh(); showToast('Backup saved to Documents/TieDyeStudio 💾');
+          } else shareOrDownload(json, name);
+        } catch(e) { console.error('[Backup] save failed', e); showToast("Couldn't save the backup"); }
+      };
+
+      window.tdsBackupPick = function() {
+        const f = document.getElementById('bkFile'); if (!f) return;
+        if (!native()) f.setAttribute('accept', '.json,application/json');
+        f.value = ''; f.click();
+      };
+      window.tdsBackupFileChosen = async function(input) {
+        const file = input.files && input.files[0]; if (!file) return;
+        let b = null;
+        try { b = JSON.parse(await file.text()); } catch(e) {}
+        if (!b || b.app !== APP || !b.data || typeof b.data !== 'object') { showToast("That doesn't look like a Tie Dye Studio backup"); return; }
+        confirmRestore(b);
+      };
+
+      function confirmRestore(b) {
+        const when = b.created ? fmtDate(b.created) : 'an unknown date';
+        const ov = document.createElement('div');
+        ov.style.cssText = 'position:fixed;inset:0;z-index:9600;background:rgba(15,15,26,.86);display:flex;align-items:center;justify-content:center;padding:24px;';
+        ov.innerHTML = '<div style="background:#1c1c32;border:1px solid rgba(199,125,255,.35);border-radius:18px;padding:20px;max-width:340px;color:var(--text);">'
+          + '<div style="font-family:Righteous,cursive;font-size:1.02rem;color:var(--accent2);margin-bottom:8px;">Load the backup from ' + when + '?</div>'
+          + '<div style="font-size:.84rem;line-height:1.5;color:var(--muted);margin-bottom:16px;">This replaces the journal, combos, favourites and mixes on this device.</div>'
+          + '<div style="display:flex;gap:8px;"><button class="btn" data-a="cancel" style="flex:1;margin:0;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);color:var(--text);">Cancel</button>'
+          + '<button class="btn" data-a="go" style="flex:1;margin:0;">Load backup</button></div></div>';
+        ov.addEventListener('click', e => {
+          const a = e.target.getAttribute && e.target.getAttribute('data-a');
+          if (a === 'cancel' || e.target === ov) ov.remove();
+          if (a === 'go') { ov.remove(); restore(b); }
+        });
+        document.body.appendChild(ov);
+      }
+
+      async function restore(b) {
+        try {
+          const d = b.data, keep = await TDS.loadSettings(), oldJournal = await TDS.loadJournal();
+          const newJournal = d.journal || { folders: ['All','Spirals','Socks','General'], notes: [], nextId: 1 };
+          // images first, so the journal never points at a picture that isn't there
+          for (const [k, v] of Object.entries(b.images || {})) { if (typeof v === 'string' && v.startsWith('data:image/')) await TDS.saveImage(k, v); }
+          const wanted = new Set((newJournal.notes || []).map(n => n && n.imgKey).filter(Boolean));
+          for (const n of (oldJournal.notes || [])) if (n && n.imgKey && !wanted.has(n.imgKey)) await TDS.deleteImage(n.imgKey);
+          const settings = Object.assign({}, d.settings || {});
+          KEEP_LOCAL.forEach(k => { delete settings[k]; if (keep[k] !== undefined) settings[k] = keep[k]; });
+          await TDS.saveJournal(newJournal);
+          await TDS.saveCombos(Array.isArray(d.combos) ? d.combos : []);
+          await TDS.saveFavourites(Array.isArray(d.favourites) ? d.favourites : []);
+          if (d.mixer) await TDS.saveMixer(d.mixer);
+          await TDS.saveSettings(settings);
+          showToast('Backup restored! 🌈');
+          setTimeout(() => location.reload(), 1200);
+        } catch(e) { console.error('[Backup] restore failed', e); showToast("Couldn't load that backup"); }
+      }
+
+      async function refresh() {
+        let last = null; try { last = localStorage.getItem('tds_last_backup'); } catch(e) {}
+        const el = document.getElementById('bkLast'); if (el) el.textContent = 'Last backup: ' + (last ? fmtDate(last) : 'never');
+        const nudge = document.getElementById('bkNudge'); if (!nudge) return;
+        let show = false;
+        if (window.TDS_IS_WEB && typeof TDS !== 'undefined') {
+          try { const j = await TDS.loadJournal(); show = (j.notes || []).length > 0 && (!last || Date.now() - new Date(last).getTime() > 30 * 864e5); } catch(e) {}
+        }
+        nudge.style.display = show ? '' : 'none';
+      }
+      window.tdsBackupRefresh = refresh;
+      window.addEventListener('load', () => setTimeout(refresh, 1200));
+    })();
+    </script>
     <!-- Feedback -->
     <div class="card">
       <h2>💌 Feedback & Contact</h2>
