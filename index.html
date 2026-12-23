@@ -1336,6 +1336,7 @@ input[type=range]{flex:1;accent-color:var(--accent2);}
       <div id="fs2-garments" style="margin-bottom:12px;"></div>
       <div class="seglabel">Fold</div>
       <div class="row">
+        <button class="btn sec" data-fold="none">No fold</button>
         <button class="btn sec" data-fold="vertical">Vertical</button>
         <button class="btn sec" data-fold="horizontal">Horizontal</button>
         <button class="btn sec" data-fold="diagonal">Diagonal</button>
@@ -1343,7 +1344,7 @@ input[type=range]{flex:1;accent-color:var(--accent2);}
       </div>
     </div>
     <div id="fs2-drawTools" class="hidden">
-      <p class="note" style="margin-top:10px;">Shapes: pick one, then drag on the shirt to size it, or tap for the normal size. Start on the fold and it unfolds whole. Tap off a shape to fix it. Draw: freehand or straight lines.</p>
+      <p class="note" style="margin-top:10px;">Shapes: pick one, then drag on the shirt to size it, or tap for the normal size. <span id="fs2-foldTip">Start on the fold and it unfolds whole. </span>Tap off a shape to fix it. Draw: freehand or straight lines.</p>
     </div>
     <div class="row tightrow" style="margin-top:10px;">
       <button class="btn" id="fs2-foldBtn">Confirm fold</button>
@@ -1360,7 +1361,7 @@ input[type=range]{flex:1;accent-color:var(--accent2);}
       <button class="btn sec hidden" id="fs2-bunchBtn">Untie</button>
       <button class="btn" id="fs2-toDye">Pleat &amp; tie ›</button>
     </div>
-    <p class="note" style="margin-top:10px;">Both layers are pinched together and accordion-pleated along each line, then the sinew is wrapped tight right on it. The loose fabric is then scrunched up around it, and you move on to Dye.</p>
+    <p class="note" style="margin-top:10px;"><span id="fs2-layerTip">Both layers are pinched together</span> and accordion-pleated along each line, then the sinew is wrapped tight right on it. The loose fabric is then scrunched up around it, and you move on to Dye.</p>
   </div>
 
   <!-- 3 DYE -->
@@ -6535,9 +6536,11 @@ const FOLD_PRESETS = {
   vertical:   [[0, 0.75], [0, -0.75]],
   horizontal: [[0.7, 0.02], [-0.7, 0.02]],   // the top half (with the sleeves) folds down
   diagonal:   [[-0.55, 0.7], [0.55, -0.7]],
-  none:       [[-5, 0.75], [-5, -0.75]]
+  none:       HYB ? [[-1.35, 0.75], [-1.35, -0.75]] : [[-5, 0.75], [-5, -0.75]]   // off the garment, so nothing folds over (Freestyle: near enough for its section map, RG_X)
 };
+const noFold = () => fold.mode === 'none';
 function setFold(mode) {
+  if (mode === 'custom' && noFold()) setFoldLine(...FOLD_PRESETS.vertical);   // No fold's line is off the garment: bring the handles back
   fold.mode = mode;
   if (FOLD_PRESETS[mode]) setFoldLine(...FOLD_PRESETS[mode]); else setFoldLine(fold.hA, fold.hB);
 }
@@ -6592,7 +6595,7 @@ function makeLine(pts) {
    Without this one tie spans the empty space and drags the sleeve across. The parts share a group: one Undo takes them all. */
 function splitAtGaps(L, kind) {
   L.kind = kind;
-  if (GARMENT === 'tshirt' || L.closed) return [L];
+  if ((GARMENT === 'tshirt' && !noFold()) || L.closed) return [L];
   const P = resample(L.pts, 0.006), runs = []; let run = null, off = 0;
   P.forEach((q, i) => {
     if (insideFolded(q[0], q[1])) { if (!run || off > 0.03) { run = { a: i, b: i }; runs.push(run); } run.b = i; off = 0; }
@@ -6609,7 +6612,7 @@ function finishStroke(raw) {
   P = smoothPts(resample(P), 2);
   if (polyLen(P) < 0.08) return null;
   const snap = q => {
-    if (q[0] < 0.04) { q[0] = 0; return; }
+    if (q[0] < 0.04 && !noFold()) { q[0] = 0; return; }
     const [d, p] = nearestOnLines(q[0], q[1], -1); if (d < 0.04) { q[0] = p[0]; q[1] = p[1]; }
   };
   const a = P[0], b = P[P.length - 1];
@@ -6649,13 +6652,13 @@ const SHAPES = {
 /* A shape being placed (like a shape in Word): centre (cx, cy) in fold space, scale, rotation.
    Sitting on the fold and upright, it's a half shape against the fold (unfolds whole); anywhere else it's
    the full shape, turned and sized as you set it. */
-const SNAP_TO_FOLD = 0.06, SNAP_ROT = 0.2;
+const SNAP_TO_FOLD = 0.06, SNAP_ROT = 0.2, foldNear = x => !noFold() && x < SNAP_TO_FOLD;
 function shapeOutline(sh) {
   const def = SHAPES[sh.kind], sc = P => P.map(([x, y]) => [x * sh.scale, y * sh.scale]);
   const half = sc(def.half());
   // extra pieces (Pro shapes): tie lines only, so skip the ones too small to tie
   const parts = (def.parts ? def.parts() : []).filter(p => p.tie !== false).map(p => sc(p.pts));
-  if (sh.cx < SNAP_TO_FOLD && Math.abs(sh.rot) < SNAP_ROT)
+  if (foldNear(sh.cx) && Math.abs(sh.rot) < SNAP_ROT)
     return { snapped: true, pts: half.map(([x, y]) => [x, y + sh.cy]), extra: parts.map(P => P.map(([x, y]) => [x, y + sh.cy])) };
   const c = Math.cos(sh.rot), s = Math.sin(sh.rot), T = ([x, y]) => [Math.max(0, sh.cx + x * c - y * s), sh.cy + x * s + y * c];
   const mirror = P => P.map(([x, y]) => [-x, y]), whole = P => [...P, ...mirror(P.slice(1)).reverse()];
@@ -8110,10 +8113,10 @@ function makeTex(src) {
   return t;
 }
 const markCv = document.createElement('canvas'); markCv.width = TEX_W; markCv.height = TEX_H;
-function drawMarker() {   // washable-marker lines on the top layer (the left half, folded over)
+function drawMarker() {   // washable-marker lines on the top layer (the left half, folded over; no fold: right where you drew them)
   const c = markCv.getContext('2d'); c.clearRect(0, 0, TEX_W, TEX_H);
   c.strokeStyle = '#000'; c.lineWidth = 6; c.lineCap = 'round'; c.lineJoin = 'round';
-  for (const L of lines) { c.beginPath(); L.pts.forEach(([x, y], i) => { const [px, py] = worldToTex(...fromFold(-x, y)); i ? c.lineTo(px, py) : c.moveTo(px, py); }); c.stroke(); }
+  for (const L of lines) { c.beginPath(); L.pts.forEach(([x, y], i) => { const [px, py] = worldToTex(...fromFold(noFold() ? x : -x, y)); i ? c.lineTo(px, py) : c.moveTo(px, py); }); c.stroke(); }
   if (R.ok) { gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, R.markTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, markCv); }
 }
 /* One sinew band per tie line: a short, tight sleeve of wound sinew that hugs the squeezed neck. */
@@ -8286,7 +8289,7 @@ function applyReveal(t) {
   const lin = (a, b) => clamp((t - a) / (b - a), 0, 1), ease = u => mix(u, smooth(u), 0.6);
   state.sinew = 1 - ease(lin(PH[0], PH[1]));
   state.spin = state.revealSpin * (1 - smooth(lin(0, PH[1])));
-  state.g = 1 - ease(lin(PH[1], PH[2])); state.cam = state.g;
+  state.g = 1 - ease(lin(PH[1], HYB && noFold() ? PH[3] : PH[2])); state.cam = state.g;
   state.f = 1 - ease(lin(PH[2], PH[3]));
   state.mark = 0; state.dirty = true;
 }
@@ -8378,12 +8381,12 @@ function updateBadge() {
   if (SCRUNCH) scrunchSideUI();
   let b;
   if (SCRUNCH && state.stage === 'draw' && state.f > 0.99) b = 'Folded: change it or carry on';
-  else if (state.stage === 'draw') b = state.measuring ? 'Measuring your lines…' : state.f < 0.01 ? 'Pick a fold or drag the handles, then confirm' : state.f < 0.99 ? 'Folding…' : state.stroke ? 'Drawing…' : state.pending ? 'Drag to move · corner to resize · top handle to rotate · tap off to fix' : state.ltool === 'shape' && state.shapeKind ? 'Drag on the shirt to draw a ' + SHAPES[state.shapeKind].name.toLowerCase() + ' · tap for the normal size' : lines.length ? lines.length + (lines.length > 1 ? ' tie lines' : ' tie line') + ' · draw more or carry on' : 'Draw a tie line, or pick a shape';
+  else if (state.stage === 'draw') b = state.measuring ? 'Measuring your lines…' : state.f < 0.01 ? (noFold() ? 'No fold: ' + tdsGarmentText('the shirt stays open', GARMENT) : 'Pick a fold or drag the handles, then confirm') : state.f < 0.99 ? (noFold() ? 'Getting ready…' : 'Folding…') : state.stroke ? 'Drawing…' : state.pending ? 'Drag to move · corner to resize · top handle to rotate · tap off to fix' : state.ltool === 'shape' && state.shapeKind ? 'Drag on the shirt to draw a ' + SHAPES[state.shapeKind].name.toLowerCase() + ' · tap for the normal size' : lines.length ? lines.length + (lines.length > 1 ? ' tie lines' : ' tie line') + ' · draw more or carry on' : 'Draw a tie line, or pick a shape';
   else if (SCRUNCH && state.stage === 'tie') b = cloth.running ? (cloth.step < (SCRUNCH_P.FRAMES || SIM.FRAMES) ? 'Scrunching…' : 'Letting it settle…') : state.g < 0.01 ? tdsGarmentText('Pinch the shirt to scrunch it', GARMENT) : 'Scrunched!';
   else if (state.stage === 'tie') b = cloth.running ? (cloth.step < SCRUNCH_P.FRAMES * 0.42 ? 'Pleating along the line…' : cloth.step < SCRUNCH_P.FRAMES * 0.62 ? 'Wrapping the sinew tight…' : cloth.step < SCRUNCH_P.FRAMES ? 'Scrunching the loose fabric…' : 'Letting it settle…') : state.g < 0.01 ? 'Ready to bunch along the line' : state.sinew < 0.99 ? 'Wrapping the sinew…' : 'Tied! Each side of the sinew is a section';
   else if (SCRUNCH && state.stage === 'dye' && state.tool === 'brush') b = state.flipped ? 'Dyeing the back' : 'Dyeing the front';
   else if (state.stage === 'dye') b = state.tool === 'move' ? 'Drag up/down to roll it over · sideways to turn it' : state.tool === 'fill' ? 'Tap a section to fill it' : state.tool === 'erase' ? 'Rub to remove dye' : 'Paint dye onto the bundle';
-  else b = (SCRUNCH ? ['Lifting…', 'Unscrunching…', fold.mode === 'none' ? 'Smoothing out…' : 'Unfolding…', 'Your design'] : ['Untying…', 'Un-bunching…', 'Unfolding…', 'Your design'])[revealPhase(state.revealT)];
+  else b = (SCRUNCH ? ['Lifting…', 'Unscrunching…', fold.mode === 'none' ? 'Smoothing out…' : 'Unfolding…', 'Your design'] : ['Untying…', 'Un-bunching…', noFold() ? 'Smoothing out…' : 'Unfolding…', 'Your design'])[revealPhase(state.revealT)];
   const e = $('badge'); if (e.textContent !== b) e.textContent = b;
 }
 
@@ -8483,13 +8486,14 @@ function drawStrokeOverlay() {
 /* Step 1 before folding: the fold line (dashed) across the flat shirt, with two handles for a custom fold. */
 const canPickFold = () => state.stage === 'draw' && state.f < 0.01 && !state.tween;
 function foldHandleAt(sx, sy) {
+  if (noFold()) return null;
   for (const h of ['hA', 'hB']) { const [px, py] = project(fold[h][0], fold[h][1], 0); if (Math.hypot(px - sx, py - sy) < 30) return h; }
   return null;
 }
 function drawFoldOverlay() {
   if (state.stroke) return;
   const c = ov.getContext('2d'); c.setTransform(view.dpr, 0, 0, view.dpr, 0, 0); c.clearRect(0, 0, view.cssW, view.cssH);
-  if (state.stage !== 'draw' || state.f > 0.02 || !view.VP) return;
+  if (state.stage !== 'draw' || state.f > 0.02 || !view.VP || noFold()) return;
   const a = fromFold(0, -3), b = fromFold(0, 3), [ax, ay] = project(a[0], a[1], 0), [bx, by] = project(b[0], b[1], 0);
   c.save(); c.setLineDash([8, 6]); c.lineWidth = 2.5; c.strokeStyle = 'rgba(255,107,157,.95)';
   c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke(); c.restore();
@@ -8519,7 +8523,8 @@ function syncDrawUI() {
   const folded = state.f > 0.5;
   $('drawTools').classList.toggle('hidden', !folded);
   $('foldPick').classList.toggle('hidden', folded);
-  if (!$('foldBtn')._tdsArmed) $('foldBtn').textContent = folded ? '↺ Change fold' : 'Confirm fold';
+  if (!$('foldBtn')._tdsArmed) $('foldBtn').textContent = folded ? '↺ Change fold' : HYB && noFold() ? 'Next: add ties' : 'Confirm fold';
+  if (HYB) { $('foldTip').classList.toggle('hidden', noFold()); $('layerTip').textContent = noFold() ? 'The fabric is pinched' : 'Both layers are pinched together'; }
   ROOT.querySelectorAll('[data-fold]').forEach(b => b.classList.toggle('on', b.dataset.fold === fold.mode));
   $('undoLine').disabled = !lines.length && !state.pending; $('redoLine').disabled = !redoLines.length; $('clearLines').disabled = !lines.length;
   $('lineBar').classList.toggle('hidden', !folded || state.stage !== 'draw');
@@ -8669,8 +8674,8 @@ $('foldBtn').onclick = () => {
     if ((SCRUNCH ? dye.used.size : lines.length) && !tdsConfirmTap($('foldBtn'), SCRUNCH && dye.used.size ? 'Tap again: clears your dye' : 'Tap again to change fold', 'warn')) return;   // the lines will go
     if (SCRUNCH) { dye.clearAll(); clearHist(); }
     if (lines.length) { lines.length = 0; linesChanged(); }
-    tween({ f: 0 }, 1000, () => { syncDrawUI(); drawFoldOverlay(); });
-  } else { drawFoldOverlay(); measureFold(); state.ovClear = true; tween({ f: 1 }, 1200, () => { if (SCRUNCH && !lines.length) { const c = toFold(foldView.x, foldView.y); lines.push(makeLine(Array.from({ length: 12 }, (_, i) => [foldView.x + (i - 6) * 0.008, foldView.y]))); linesChanged(); } syncDrawUI(); if (SCRUNCH) goTie(); }); }
+    tween({ f: 0 }, HYB && noFold() ? 200 : 1000, () => { syncDrawUI(); drawFoldOverlay(); });
+  } else { drawFoldOverlay(); measureFold(); state.ovClear = true; tween({ f: 1 }, HYB && noFold() ? 200 : 1200, () => { if (SCRUNCH && !lines.length) { const c = toFold(foldView.x, foldView.y); lines.push(makeLine(Array.from({ length: 12 }, (_, i) => [foldView.x + (i - 6) * 0.008, foldView.y]))); linesChanged(); } syncDrawUI(); if (SCRUNCH) goTie(); }); }
 };
 ROOT.querySelectorAll('[data-fold]').forEach(b => b.onclick = () => {
   if (state.tween || state.f > 0.01) return;
@@ -8709,7 +8714,7 @@ const CREATE_DRAG_PX = 10;
 function shapeFromDrag(C, w) {
   const half = SHAPES[state.shapeKind].half(); let hw = 0, y0 = 1e9, y1 = -1e9;
   for (const [x, y] of half) { hw = Math.max(hw, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-  const onFold = C.w0[0] < SNAP_TO_FOLD, dx = w[0] - (onFold ? 0 : C.w0[0]), dy = w[1] - C.w0[1];
+  const onFold = foldNear(C.w0[0]), dx = w[0] - (onFold ? 0 : C.w0[0]), dy = w[1] - C.w0[1];
   const natW = onFold ? hw : 2 * hw, natH = y1 - y0;
   const scale = clamp(Math.max(Math.abs(dx) / natW, Math.abs(dy) / natH), 0.3, 2.2);
   const cy = dy >= 0 ? C.w0[1] - y0 * scale : C.w0[1] - y1 * scale;           // the edge you started on stays put
@@ -8730,7 +8735,7 @@ function moveCreate(x, y) {
 }
 function endCreate() {
   const C = state.create; state.create = null; if (!C) return;
-  if (!C.dragging && C.fresh) state.pending = { kind: state.shapeKind, cx: C.w0[0] < SNAP_TO_FOLD ? 0 : C.w0[0], cy: C.w0[1], scale: 1, rot: 0 };
+  if (!C.dragging && C.fresh) state.pending = { kind: state.shapeKind, cx: foldNear(C.w0[0]) ? 0 : C.w0[0], cy: C.w0[1], scale: 1, rot: 0 };
   drawStrokeOverlay(); syncDrawUI(); state.dirty = true;   // a dragged-out shape stays selected so you can still adjust it
 }
 function commitPending() { if (!state.pending) return; commitShape(state.pending); state.pending = null; linesChanged(); }
@@ -9011,10 +9016,10 @@ function drawSetup(x, ox, oy, ow, oh) {   // flat shirt, the fold (dashed) and e
   const toC = ([wx, wy]) => [ox + (wx + 1) / 2 * ow, oy + (SH - wy) / (2 * SH) * oh];
   x.globalAlpha = SCRUNCH ? 0.85 : 0.35; x.drawImage(garment.canvas, ox, oy, ow, oh); x.globalAlpha = 1;
   x.save(); x.beginPath(); x.rect(ox, oy, ow, oh); x.clip();
-  x.strokeStyle = '#ff6b9d'; x.setLineDash([10, 8]); x.lineWidth = 3;
-  x.beginPath(); x.moveTo(...toC(fromFold(0, -3))); x.lineTo(...toC(fromFold(0, 3))); x.stroke(); x.setLineDash([]);
+  if (!noFold()) { x.strokeStyle = '#ff6b9d'; x.setLineDash([10, 8]); x.lineWidth = 3;
+    x.beginPath(); x.moveTo(...toC(fromFold(0, -3))); x.lineTo(...toC(fromFold(0, 3))); x.stroke(); x.setLineDash([]); }
   x.strokeStyle = '#48cae4'; x.lineWidth = 4; x.lineCap = 'round'; x.lineJoin = 'round';
-  for (const L of lines) for (const sg of [1, -1]) { x.beginPath(); L.pts.forEach(([X, Y], i) => { const q = toC(fromFold(sg * X, Y)); i ? x.lineTo(...q) : x.moveTo(...q); }); x.stroke(); }
+  for (const L of lines) for (const sg of noFold() ? [1] : [1, -1]) { x.beginPath(); L.pts.forEach(([X, Y], i) => { const q = toC(fromFold(sg * X, Y)); i ? x.lineTo(...q) : x.moveTo(...q); }); x.stroke(); }
   x.restore();
 }
 async function exportPlan(opts) {
@@ -9037,7 +9042,7 @@ async function exportPlan(opts) {
   const keepL = SCRUNCH ? lines.splice(0) : [];
   drawSetup(x, W - 70 - sw, 185, sw, shh); lines.push(...keepL);
   x.fillStyle = '#f0eaff'; x.font = '800 24px Nunito, sans-serif'; x.textAlign = 'center';
-  x.fillText('RESULT (FRONT)', 70 + sw / 2, 740); x.fillText(SCRUNCH ? 'FOLD' : 'FOLD & TIE LINES', W - 70 - sw / 2, 740); x.textAlign = 'left';
+  x.fillText('RESULT (FRONT)', 70 + sw / 2, 740); x.fillText(SCRUNCH ? 'FOLD' : noFold() ? 'TIE LINES' : 'FOLD & TIE LINES', W - 70 - sw / 2, 740); x.textAlign = 'left';
   // setup
   roundRect(x, 40, 790, W - 80, 230, 28, '#1a1a2e');
   const kinds = {}, seenGroup = new Set();
